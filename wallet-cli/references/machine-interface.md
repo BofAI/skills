@@ -2,7 +2,8 @@
 
 Use this reference when parsing results, handling errors, polling transactions, paginating, or
 providing secrets non-interactively. It summarizes the stable `wallet-cli.result.v1` contract in
-wallet-cli 4.16.0.
+wallet-cli 5.0.0. Plugin commands use the same contract; what each plugin adds is in its reference
+under [plugins/](plugins/).
 
 ## Calling convention
 
@@ -10,10 +11,13 @@ wallet-cli 4.16.0.
 wallet-cli <command> -o json [--network <id>] [--timeout <ms>] [--account <id|label>]
 ```
 
-JSON mode writes exactly one terminal result object to stdout. Diagnostics go to stderr.
+JSON mode writes exactly one terminal result object to stdout. Diagnostics go to stderr. A
+long-running command can also write progress lines to stderr, in JSON mode as
+`{"type":"activity","message":"…"}` (and `{"type":"awaiting_device",…}` for a Ledger prompt). They
+are informational; never parse them for the outcome.
 
 `--timeout` is one deadline for the whole command: node, service, and device calls, approvals,
-Ledger confirmation, and waiting for confirmation (built-in 90000, which `config timeoutMs` can
+Ledger confirmation, and waiting for confirmation (built-in 180000, which `config timeoutMs` can
 change; `0` disables it). Time spent at an interactive TTY prompt does not count; reading a
 `*-stdin` source does. No transaction or payment is submitted with less than 2000 ms left; that
 step fails with `timeout`, and approvals sent before it stay on chain. `--wait-timeout` and the
@@ -93,22 +97,22 @@ Failure:
 ```
 
 - Require `schema == "wallet-cli.result.v1"`; stop on a different schema.
-- `command` is the canonical operation id, not necessarily the literal words entered.
+- `command` is the canonical operation id, not necessarily the literal words entered. It is empty
+  (`""`) when the call failed before a command was resolved, as with `unknown_command`.
 - `data` exists on success; `error` exists on failure.
-- `chain` is present only for chain operations.
+- `chain` is present when a network was selected. Its presence does not mean that a node was
+  contacted.
+- `meta.plugin` is `{name, version}` of the plugin that served the command, on success and on
+  failure. Core commands never carry it. Use it to tell which plugin version answered.
 - `error.code` is machine-readable. `error.message` is unstable and must not be parsed.
 - `bigint` values and on-chain amounts are decimal strings. Keep those fields as strings or
   arbitrary-precision integers; never use floating point for them.
 - Other counters and configuration values follow the command-specific documentation and schema and
-  may be JSON numbers. For example, `chain params.data.value` is a number in wallet-cli 4.16.0; do
+  may be JSON numbers. For example, `chain params.data.value` is a number in wallet-cli 5.0.0; do
   not coerce a field based only on it coming from the chain.
 - Ordered listings echo their ordering in `meta.query` as `{orderBy, sort}`; listings without an
-  ordering flag omit it.
-- `sunswap` and `sunpump` token amounts are base-unit strings carried with their `decimals`
-  (`{address, symbol, decimals, amount}`, `lpAmount` / `lpDecimals`, `tokensIn` / `tokenDecimals`).
-  Scale with the sibling `decimals`, never an assumed one. A V3 or V4 position's `liquidity`,
-  `liquidityAfter`, and `liquidityExpected` have no decimals; do not scale them.
-- JSON identifies tokens by address only. Text output may show symbols that JSON omits.
+  ordering flag omit it. No core command orders its listing; plugin listings may.
+- A plugin's own payload fields, warnings, and error codes are in its reference.
 - In `account history`, `status: "unknown"` is not success. A TRC10 row carries `assetId` and
   `rawAmount`; an empty `amount` means the human amount is unavailable, not zero.
 
@@ -131,21 +135,29 @@ For `permission update`, stop on `owner_lockout` and require explicit review of
 - Exit `2`, including `usage_error`, `missing_option`, `invalid_option`, and `invalid_value`: inspect
   the leaf `--json-schema`, fix the request, then retry.
 - `error.details.outcome: "unknown"` (on `timeout`, `rpc_error`, `invalid_node_response`, or a
-  payment or service write): the request may have acted, whatever the code's retry class says.
-  Never rebuild or re-sign it. Reconcile first:
+  plugin's payment or service write): the request may have acted, whatever the code's retry class
+  says. Never rebuild or re-sign it. Reconcile first:
   - a chain broadcast: look up `error.details.txId` with `tx status`, or rebroadcast the same
     signed transaction with `tx broadcast`;
   - `tx multisig`: list the account's TronLink collection with `tx multisig` on the same network,
     even when a `txId` is present;
-  - GasFree: follow a known `traceId` with `gasfree trace`, or compare the `nonce` from
-    `gasfree info` with `error.details.nonce`;
-  - `sunpump launch` (`launch_outcome_unknown`): `sunpump token-search <symbol>`.
+  - a plugin command without a `txId`: use the evidence that plugin's reference names (a GasFree
+    `traceId` or `nonce`, an x402 `candidateTxHash`, a B.AI order, `sunpump token-search`).
 - `timeout` without `outcome`: no transaction was sent except the approvals in
   `error.details.approvalTxIds`, and a pending one may still confirm; check them first.
   Increase the timeout only if still within the task deadline.
 - `rpc_error`: verify network, endpoint, address, funds, resources, and permission. Do not retry
-  blindly. If invocations ran in parallel, rerun them one at a time and retry once before
-  investigating further.
+  blindly.
+- `provider_rate_limited`: a node or service answered HTTP 429 (`error.details.httpStatus: 429`).
+  Wait for `error.details.retryAfterSeconds` when present (TRON and EVM nodes never report it),
+  then retry a read once. If invocations ran in parallel, rerun them one at a time. A TRON
+  broadcast refused with HTTP 429 carries `error.details.txId` and no `outcome`: the node did not
+  accept it, and a new attempt is a new transaction under the confirmation rules.
+- `unknown_command`: the first word can be the group of a plugin that is not installed, or of one
+  whose installation record cannot be read. Run `plugin list` and follow the first-use check under
+  Plugins in SKILL.md.
+- `plugin_load_failed` or `plugin_incompatible` on a plugin command: that plugin cannot run. Run
+  `plugin list`, report its `state` and `reason`, and stop. Every other command still works.
 - `auth_required` or `auth_failed`: use the approved secret channel or return control to the user;
   never request the password in chat.
 - `insufficient_balance`, `insufficient_token_balance`, or `insufficient_stake`: stop and report
@@ -160,16 +172,27 @@ Codes that need a specific action:
 |---|---|---|
 | `chain_id_mismatch` | 1 | The transaction or typed data names another chain than `--network`. Stop and report; never switch the network on your own |
 | `signed_payload_mismatch` | 1 | A signature, including any Ledger signature, does not match the account or payload; it was not used. Stop and report; do not retry |
-| `unsupported_network_capability` | 2 | The selected network does not offer the command. Choose a supported network from the command routing reference; never switch a write to mainnet without asking |
-| `launch_outcome_unknown` | 1 | Never retry. Run `sunpump token-search <symbol>` to find out whether the token exists |
-| `no_matching_route` | 1 | The same request may succeed later; a retry still needs fresh authorization |
-| `permit_mismatch` / `router_call_mismatch` | 1 | A CLI safety check refused to sign or send. Stop and report; do not retry |
-| `pool_not_found` / `pool_already_exists` / `position_not_found` | 1 | Report; the user adjusts the pair, pool key, or position id |
-| `launchpad_trading_closed` | 1 | The curve is awaiting launch or has launched (`sunpump token-info`). If launched, move to `sunswap swap` with a new preview |
-| `launchpad_token_not_found` | 1 | Report; the address or network is wrong |
+| `unsupported_network_capability` | 2 | The selected network does not offer the command. Read the command's `support` in `--json-schema` for a network that does; never switch a write to mainnet without asking |
 | `ledger_setting_required` / `device_not_found` / `device_unavailable` / `device_disconnected` | 1 | Return device setup to the user; do not retry on your own |
-| `tx_expired` | 1 | The transaction expired before, during, or after signing, or the node rejected it as expired. Rebuild, re-sign, and confirm again |
-| `provider_rate_limited` | 1 | Also raised by SunSwap and SunPump. Back off for `error.details.retryAfterSeconds` when present |
+| `tx_expired` | 1 | The transaction expired before, during, or after signing, or the node rejected it as expired. For a core chain transaction that was not accepted, rebuild, re-sign, and confirm again. For a plugin payment the outcome can be unknown; follow the plugin's reference before any new attempt |
+| `dry_run_violation` | 1 | A plugin command tried to sign or submit under `--dry-run` or `--build-only`, and the CLI barred it. Stop and report |
+
+Plugin management codes:
+
+| Code | Exit | Action |
+|---|---|---|
+| `plugin_conflict` | 2 | `plugin install`: a plugin of that name is already installed, or one of its groups is taken. `plugin update`: a group of the new version is taken, the package now holds another plugin, or the plugin changed during the update. Run `plugin list` and report; do not uninstall on your own |
+| `plugin_not_installed` | 2 | `plugin update` / `plugin uninstall`: no plugin by that name. Use the name `plugin list` shows |
+| `plugin_invalid` | 1 | The package is not a valid plugin. Nothing was installed. Check the package name against the table in SKILL.md; report |
+| `plugin_incompatible` | 1 | The plugin SDK version of this wallet-cli is outside the range the plugin declares. Report the message, which names the side to update when one is sure to help; do not change either side on your own |
+| `plugin_integrity` | 1 | The download does not match the registry's SHA-512 integrity value. Nothing was installed. Stop and report; do not retry on your own |
+| `plugin_load_failed` | 1 | An installed plugin could not be loaded. Its commands fail with this code. Report the `reason` from `plugin list` |
+
+`plugin install` and `plugin update` can also fail with `not_found` (the registry has no such
+package or version), `provider_error`, `provider_rate_limited`, `timeout`, or `io_error`. An
+`io_error` whose message says the plugin is installed happened after the install took effect, so
+run `plugin list` before any retry. A plugin's own error codes are in its reference; treat a code
+you do not know as its exit class says.
 
 ## Pagination
 
@@ -182,14 +205,8 @@ Commands that accept `--limit` and `--offset` report:
 under `meta.pagination`. `total: null` means the endpoint exposes no total. Page until a short page
 is returned; do not treat null as zero and do not fetch unbounded pages without need.
 
-The `sunswap` listings (`pool-list`, `pool-search`, `position-list`, `token-list`, `token-search`)
-and `sunpump` listings (`token-list`, `token-search`) are paginated too:
-
-- SunSwap serves only the first 1000 rows of any ordering. `--offset` must be a multiple of
-  `--limit`, and a window past row 1000 fails locally with `invalid_value` (exit 2) before any
-  request. `meta.pagination` may add `hasMore`. `sunswap pool-list --min-tvl` can come back short
-  with `hasMore: true` and a `sunswap_scan_truncated` warning.
-- SunPump always reports `total: null`; a page shorter than `--limit` is the end.
+Plugin listings report their window the same way and can add `hasMore` (boolean) and `nextCursor`
+(string, passed back with `--cursor`). Each plugin reference gives its own paging limits.
 
 ## Transaction state
 
@@ -212,49 +229,25 @@ After a `submitted` stage, poll `tx status` using a finite deadline:
 | `pending` | no | Continue within the deadline |
 | `not_found` | no | Continue within the deadline; verify network before concluding |
 
-GasFree is different: `gasfree transfer` returns `traceId` and follows the provider states until
-`SUCCEED` or `FAILED` by default. After a `submitted` stage, poll `gasfree trace`; do not pass a
-trace id to `tx status`.
+Ids that the chain assigns (a proposal id, a TRC10 asset id, an exchange id, an ERC-8004 Agent id)
+exist only in a confirmed receipt. Read them from the confirmed result or a later query; never
+repeat the write to obtain one.
 
-### Commands that send several transactions
+### Plugin commands
 
-The `sunswap` liquidity commands, a `sunswap swap` that spends a token (router or bonding curve),
-and a first `sunpump sell` send approvals before the main transaction. Their ids are in
-`data.approvalTxIds`, in the order sent, beside the main `txId`. Approvals always wait for
-confirmation, also with `--no-wait`, which applies only to the main transaction. Approvals and the
-main transaction share the `--timeout` deadline; an approval that does not confirm in time stops
-the command with `timeout`. If a later step fails, the original error code is kept and
-`error.details.approvalTxIds` lists the approvals already submitted. They are not rolled back;
-check each before any retry.
+Each core command is one transaction with one exit code. A plugin command can differ, and its
+reference says how:
 
-With `--build-only`, such a command returns `data.transactions[]` instead of a single transaction
-whenever an approval is still needed: each entry has `purpose` `"approval"` or `"main"`, in the
-order they must be sent. Sign and broadcast each one only after the one before it confirms; the
-main call reverts if it lands before its approval. These transactions expire one hour after they
-are built, and the main call of `add-liquidity` / `remove-liquidity` is also bounded by
-`--deadline` (default 30 minutes from the build). `feeCovers` is `"approvals"`, because the main
-call cannot be priced before its approvals exist. With no approval needed, the output is the
-ordinary single unsigned transaction.
-
-### `sunpump launch`
-
-A launch is created by the SunPump service, not by a local transaction: there is no `stage`,
-`confirmed`, fee, `--wait`, or `--no-wait`, and `data.token.owner` is the creator the service
-chose, not the local account. Use `tx info` on `createTxHash` to see whether it is on chain; an
-`rpc_error` there is inconclusive (not on chain yet, or the node request failed), not a failed
-launch.
-
-### Measured and quoted amounts
-
-A confirmed trade reports amounts read from its own receipt with `amountsEstimated: false`. If the
-receipt cannot be read, the pre-trade estimate stays, `amountsEstimated` is `true`, a warning says
-why, and the trade remains successful. A router swap's `priceImpactPercent` and trading fee are
-always quoted figures (`priceImpactEstimated: true`).
+- It can send approval transactions before its main one. Their ids are in `data.approvalTxIds`,
+  or in `error.details.approvalTxIds` after a failure. Approvals are not rolled back.
+- It can settle outside the chain. Then `--wait` and `--no-wait` fail with `invalid_option`.
+- Its result can carry an id that `tx status` does not accept, such as a GasFree `traceId`.
+- Under `--dry-run` or `--build-only`, a plugin command neither signs nor submits.
 
 ## Duplicate prevention
 
 - One authorized request produces at most one transaction unless the user explicitly authorizes a
-  batch or the command itself sends approvals first (see commands that send several transactions).
+  batch or the command itself sends approvals first (see Plugin commands).
 - Persist or retain the `txId`/`traceId` immediately after submission.
 - After timeout, lost output, `pending`, or `not_found`, reconcile within a bounded period before
   considering another broadcast.
@@ -268,6 +261,11 @@ Secrets are never valid in argv or environment variables.
   `--api-key-stdin` (service credentials for `config`) only with an approved, non-logging stdin
   source.
 - Only one `*-stdin` option may consume stdin in a single process.
+- `--password-stdin` with stdin a terminal fails at once with `invalid_option` (exit 2) and reads
+  nothing. Connect it to a pipe from the approved secret source.
+- A plugin credential (`gasfreeApiKey`, `gasfreeApiSecret`, `baiApiKey`) is read, written, and
+  listed by `config` only while a plugin that declares it is installed, or while `config.yaml`
+  already holds it. Any other unknown key fails with `invalid_value` (exit 2).
 - Mnemonic/private-key import and `change-password` require a hidden interactive TTY; return those
   steps to the user.
 - Never capture secret-producing output such as `address generate --print-secret` in model context.
@@ -275,25 +273,24 @@ Secrets are never valid in argv or environment variables.
 ## Fee estimates
 
 A dry run's `fee` is what the chain's simulation predicts and is a lower bound; never derive
-`--fee-limit` from it. `feeCovers` states what the figure covers:
+`--fee-limit` from it. Some plugin commands also report `feeCovers`, which states how much of the
+operation the figure covers; see the plugin's reference. When reporting a fee, say what it covers.
 
-| `feeCovers` | `fee` covers |
-|---|---|
-| `"all"` | the whole operation |
-| `"approvals"` | the approval transactions only; the main call cannot be simulated yet |
-| `"none"` | nothing; `fee` is a `{feeModel, note}` object and `feeUnavailableReason` says why |
+## Plugins
 
-When reporting a fee, say what it covers.
-
-## x402 responses
-
-- A binary response (images, PDF, archives, `application/octet-stream`) requires `--out`; without
-  it, `x402 pay` fails with `invalid_option` (exit 2). Choose `--out` before requesting a binary
-  resource.
-- When `error.details` carries `settled: true` and `retryPayment: false`, the payment went through.
-  Do not pay again; reconcile with the provider using the transaction hash.
+- `--json-schema` lists an installed plugin's commands under `commands[]` and its error codes
+  under `errorCodes`. A plugin that is not installed contributes nothing.
+- A plugin command returns the same envelope and exit codes as a core command, and `--timeout`,
+  `--dry-run`, and the unknown-outcome rules apply to it as written here.
+- A plugin that is `incompatible` or `broken` affects only its own groups. They fail with
+  `plugin_incompatible` or `plugin_load_failed` while the plugin's installation record can be
+  read. If the record cannot be read, `plugin list` shows the plugin as `broken`, its group words
+  fail with `unknown_command`, and its commands are absent from `--json-schema`.
+- `plugin list -o json` returns one entry per plugin in `data[]`:
+  `{name, version, sdkVersion, groups, state, reason?, source, integrity, installedAt}`.
 
 ## Version boundary
 
-This contract is pinned to wallet-cli `4.16.0`. If the installed version differs, stop and obtain
-approval before changing it. Do not silently apply this reference to another version.
+This contract is pinned to wallet-cli `5.0.0`. If the installed version differs, stop and obtain
+approval before changing it. Do not silently apply this reference to another version. Each plugin
+reference states the plugin version it was verified against.

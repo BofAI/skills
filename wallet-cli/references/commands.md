@@ -1,7 +1,9 @@
 # Command Routing
 
-Use this reference to select a wallet-cli command family. It summarizes version 4.16.0; the CLI's
-generated schema remains authoritative for exact flags and combinations.
+Use this reference to select a wallet-cli command family. It summarizes the core of version 5.0.0;
+the CLI's generated schema remains authoritative for exact flags and combinations. The protocol
+groups (`sunswap`, `sunpump`, `gasfree`, `x402`, `bai`, `erc8004`) are plugins; see
+[Protocol plugins](#protocol-plugins).
 
 ## Discover the live command contract
 
@@ -12,12 +14,23 @@ wallet-cli <group> <command> --json-schema -o json
 ```
 
 Root and group schemas return command catalogs. A leaf schema describes its accepted inputs. In the
-root catalog, a command may carry `support`, which maps each network to `supported`,
-`unsupported`, or `needs-inputs`, and `exclusive`, which groups flags of which exactly one or at
-most one may be given. Use `--help` only when the schema does not communicate enough human meaning.
+root catalog, a command entry can carry:
 
-Every operational example below must also include `-o json`. Chain operations must include an
-explicit canonical `--network tron:728126428|tron:3448148188|tron:2494104990`.
+- `positionals`: the positional arguments in argv order, present only when the command takes any;
+- `inputSchema.required`: only what a caller must pass. An option with a default is optional, and
+  its `default` is the value used when it is omitted;
+- `families`: the chain families (`tron`, `evm`) a chain command serves;
+- `support`: each configured network mapped to `supported`, `unsupported`, or `needs-inputs`. An
+  `unsupported` network fails with `unsupported_network_capability` before any request;
+  `needs-inputs` means the command works there only with an input it otherwise defaults;
+- `exclusive`: groups of flags of which exactly one or at most one may be given.
+
+The catalog lists a plugin's commands only while that plugin is installed. Use `--help` only when
+the schema does not communicate enough human meaning.
+
+Every operational example below must also include `-o json`. TRON chain operations must include an
+explicit canonical `--network tron:728126428|tron:3448148188|tron:2494104990`; an EVM operation of
+a plugin takes an `eip155:` id from Networks in [safety.md](safety.md).
 
 ## Local wallet and account lifecycle
 
@@ -47,7 +60,6 @@ explicit canonical `--network tron:728126428|tron:3448148188|tron:2494104990`.
 | Governance proposals | `proposal list|show` |
 | TRC10 assets | `asset info|list` |
 | Protocol exchange pairs | `exchange show|list` |
-| GasFree state | `gasfree info|trace` |
 
 ## Transfers and transaction lifecycle
 
@@ -92,7 +104,6 @@ transaction, the result carries `alreadyKnown: true` instead of an error.
 | Activate or name an account | `account activate`, `account set` |
 | Contract write/deploy/governance | `contract send|deploy|clear-abi|set-origin-energy-limit|set-user-resource-percent` |
 | Replace permissions | `permission update` |
-| GasFree transfer | `gasfree transfer` |
 | Proposal governance | `proposal create|approve|delete` |
 | Super-representative operation | `witness create|update|set-brokerage` |
 | TRC10 lifecycle | `asset issue|update|participate|unfreeze` |
@@ -101,89 +112,53 @@ transaction, the result carries `alreadyKnown: true` instead of an error.
 Treat every command in this section as a write. Apply the network and confirmation matrix in
 [safety.md](safety.md) before execution.
 
-## SunSwap
-
-TRON only; every command fails with `family_mismatch` on an EVM network. Results carry token
-amounts as base-unit strings with their `decimals`. Identify tokens by contract address; a symbol is
-a label.
-
-| Goal | Command | Kind | Networks |
-|---|---|---|---|
-| Swap one token for another | `sunswap swap <tokenIn> <tokenOut> <amountIn>` | write; `--quote` is read-only | mainnet |
-| Deposit liquidity | `sunswap add-liquidity --protocol <V2\|V3\|V4>` | write | mainnet, Nile |
-| Withdraw liquidity | `sunswap remove-liquidity --protocol <V2\|V3\|V4> --liquidity <n>` | write | mainnet, Nile |
-| Collect V3/V4 position fees | `sunswap collect-fees --protocol <V3\|V4> --position-id <id>` | write | mainnet, Nile |
-| Read one V3/V4 position from chain | `sunswap position-info --protocol <V3\|V4> --position-id <id>` | read | mainnet, Nile |
-| List an address's positions | `sunswap position-list` | read | mainnet |
-| Rank or search pools | `sunswap pool-list`, `sunswap pool-search <keyword>` | read | mainnet |
-| List or search tokens | `sunswap token-list`, `sunswap token-search <keyword>` | read | mainnet |
-| USD price | `sunswap price [<token>]` | read | mainnet |
-
-- On an unsupported TRON network (Shasta for every command, Nile for the market queries and
-  `swap`), a command fails with `unsupported_network_capability` (exit 2).
-- The market queries (`pool-list`, `pool-search`, `position-list`, `token-list`, `token-search`,
-  `price`) exist only on mainnet. When the user names no network for one, run it on
-  `tron:728126428` and say so. Never extend that to a write or to `position-info`, which also
-  works on Nile.
-- `swap` chooses its market from chain state: TRX against a SunPump token that has not launched
-  trades on that token's bonding curve; everything else goes through the SunSwap router.
-- `swap` takes `--slippage` (default 0.5%) or `--min-out <base-units>`, never both, and neither
-  with `--quote`. When the route already quotes less than `--min-out`, it stops with
-  `slippage_exceeded` before anything is approved, signed, or sent. With `--min-out`, the result
-  has `amountOutMinimum` and no `slippage`.
-- `--dry-run` and `--build-only` need no password. There is no `--sign-only`. `--build-only` fails
-  with `invalid_option` when the call must carry a new Permit2 signature: always for a router swap
-  that spends a token, and for a V4 `add-liquidity` whose standing Permit2 grants do not cover the
-  amounts. Use `--dry-run` for those. A command that needs approvals first builds them too; see
-  [machine-interface.md](machine-interface.md).
-- A V4 pool is named by `--token0`, `--token1`, `--fee`, `--tick-spacing`, and optional `--hooks`;
-  `sunswap pool-list --protocol V4` publishes each pool's `tickSpacing` and `hooks`.
-
-### TRX and WTRX on V3
-
-V2 and V4 take and return native TRX. V3 pools hold WTRX (wrapped TRX, a TRC20 token exchanged 1:1
-with TRX), and wallet-cli neither wraps nor unwraps it for you:
-
-- `add-liquidity --protocol V3` reads `TRX` as WTRX and spends the account's WTRX. With too little,
-  it fails with `insufficient_token_balance`; it never converts TRX.
-- `remove-liquidity` and `collect-fees` on V3 pay out WTRX, not TRX. Say so when reporting the
-  result, because the account's TRX balance does not rise.
-- wallet-cli has no wrap or unwrap command. Before proposing a wrap, mention that V2 and V4 accept
-  TRX directly. If the user still wants V3, wrapping is `contract send --contract <WTRX address>
-  --method "deposit()" --value <TRX>`. Unwrapping is `--method "withdraw(uint256)"` with the
-  base-unit amount in `--params`. Take the WTRX address from CLI output, such as the pool's tokens
-  in `sunswap pool-search WTRX`, never from memory. Each is its own write, with its own dry run,
-  preview, and confirmation.
-- `sunswap pool-list --token TRX` matches only native-TRX pools. When the user asks about TRX
-  pools, query `WTRX` as well, or the V3 pools are missing.
-
-## SunPump
-
-TRON mainnet only: Nile and Shasta fail with `unsupported_network_capability` (exit 2), and EVM
-networks fail with `family_mismatch`.
+## Plugin management
 
 | Goal | Command | Kind |
 |---|---|---|
-| Buy on the bonding curve | `sunpump buy <address> --trx <amount>` | write; `--quote` is read-only |
-| Sell back to the curve | `sunpump sell <address> --amount <tokens>` | write; `--quote` is read-only |
-| Launch a new token | `sunpump launch --name <name> --symbol <symbol> --description <text>` | write, high-risk |
-| List, inspect, or search tokens | `sunpump token-list`, `sunpump token-info <address>`, `sunpump token-search <keyword>` | read |
+| List installed plugins and their state | `plugin list` | read |
+| Install a plugin | `plugin install <package>` | write; needs approval |
+| Update one plugin or all of them | `plugin update [<name>]` | write; needs approval |
+| Uninstall a plugin | `plugin uninstall <name>` | write; needs approval |
 
-- `buy` and `sell` read the token's state first. A closed curve fails with
-  `launchpad_trading_closed`; a launched token trades through `sunswap swap` instead.
-- SunPump charges a 1% platform fee with a 0.01 TRX minimum, reported separately from the network
-  fee. Default slippage is 5%; `--slippage` and `--min-out` exclude each other.
-- `launch` signs nothing and takes no account or password, and SunPump chooses the new token's
-  owner. Read [safety.md](safety.md) before any launch.
-- The read-only queries follow the SunSwap rule: when the user names no network, run them on
-  `tron:728126428` and say so. Never extend that to a write.
+- `plugin install` takes the npm package name. `plugin update` and `plugin uninstall` take the
+  plugin's installed name as `plugin list` shows it (`sunswap`), not the package name.
+- Install without a version. The source is recorded as `<package>@latest`, which `plugin update`
+  follows. An exact version (`<package>@1.0.0`) pins the plugin, and `plugin update` then leaves
+  it unchanged.
+- `plugin list` reports each plugin's `name`, `version`, `sdkVersion`, `groups`, `state`
+  (`ok`, `incompatible`, `broken`), `reason` when the state is not `ok`, and `source`. It exits `0`
+  also when a plugin is not `ok`. A plugin that is not `ok` affects only its own groups.
+- Installing a plugin that is already installed fails with `plugin_conflict` (exit 2). That is not
+  a reason to uninstall it.
+- `plugin update` reports one entry per plugin with `status` `updated` (`from`, `to`), `unchanged`
+  (`version`), or `failed` (`code`, `message`). On a failure the same list is in
+  `error.details.results`. An `updated` entry with `incomplete` was replaced but could not be
+  confirmed on disk; run `plugin list` before any retry.
+- After the user upgrades wallet-cli itself, run `plugin list` again: a plugin whose SDK range no
+  longer matches shows as `incompatible`.
+- The rules for which packages may be installed, and for approval, are in SKILL.md and in Plugin
+  installation in [safety.md](safety.md).
+
+## Protocol plugins
+
+Each group needs its plugin. Follow the first-use check under Plugins in SKILL.md, then read the
+group's reference from the table there; do not use a group's commands from memory.
+
+Do not rely on a hard-coded list of networks for a plugin command. Availability depends on each
+network's configuration, so read the command's `support` from `wallet-cli --json-schema -o json`.
+On a network marked `unsupported`, the command fails with `unsupported_network_capability`
+(exit 2); never switch a write to another network without asking.
 
 ## Local address books and configuration
 
 - `contact add|list|remove` manages recipient aliases accepted by `--to`.
 - `token add|list|remove|info|balance` manages token metadata and queries token state.
 - `config` changes CLI configuration, including service credentials, which it accepts only through
-  `config <key> --api-key-stdin`. Never print or read credential values into model context.
+  `config <key> --api-key-stdin`. Never print or read credential values into model context. The
+  plugin credential keys (`gasfreeApiKey`, `gasfreeApiSecret`, `baiApiKey`) are known to `config`
+  only while a plugin that declares them is installed, or while `config.yaml` already holds them.
+  Never set or unset `pluginRegistry`.
 - `networks` lists canonical network ids.
 - `encoding convert` converts or validates address and binary encodings locally.
 - `contract create2` computes a CREATE2 address locally; it signs and sends nothing.
@@ -192,6 +167,8 @@ networks fail with `family_mismatch`.
 
 ## Scope boundary
 
-This skill covers the TRON wallet workflows above, including `sunswap` and `sunpump`. wallet-cli
-4.16.0 also exposes EVM and service command families, including `x402`, `bai`, and `8004`; discover
-their contracts separately rather than applying TRON-only flags or transaction-state assumptions.
+This skill covers the TRON wallet workflows above and, through the plugin references, the six
+protocol plugins on the networks they support, including the EVM networks of `x402`, `bai`, and
+`erc8004`. The core of wallet-cli 5.0.0 also runs its portable commands (such as `tx send`,
+`account balance`, `token`, and `contract call|send|deploy`) on EVM networks; discover their
+contracts separately rather than applying TRON-only flags or transaction-state assumptions.
