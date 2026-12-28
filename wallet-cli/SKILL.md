@@ -1,7 +1,7 @@
 ---
 name: wallet-cli
 description: Operate the TypeScript TRON wallet CLI (wallet-cli 5.0.0) for accounts, transfers, staking, governance, contracts, signing, and chain queries, and its official plugins for SunSwap, SunPump, GasFree, x402, B.AI, and ERC-8004, including installing and checking those plugins. Refuse wallet passwords in argv and require the supported stdin channel. For Java REPL requests, refuse that entry and offer the TypeScript one-shot CLI; route other wallets and chains elsewhere.
-version: 3.1.0
+version: 3.2.0
 dependencies:
   - "node >=24.22.1 <25 || >=26.12.1"
   - "@tron-walletcli/wallet-cli@5.0.0"

@@ -1,5 +1,36 @@
 # Changelog
 
+## [3.2.0] - 2026-12-28
+
+### Breaking Changes
+
+- Require Node.js `>=24.22.1 <25 || >=26.12.1` for the wallet-cli Skill and installer, as
+  wallet-cli 5.0.0 does; Node.js 22 is no longer supported there. The other bundled Node.js skills
+  keep their range.
+- wallet-cli 5.0.0 moves its protocol commands into plugins. After an upgrade from 4.x, `sunswap`,
+  `sunpump`, `gasfree`, `x402`, `bai`, and `erc8004` (formerly `8004`) are unavailable until their
+  plugins are installed.
+
+### Features
+
+- Extend the wallet-cli Skill to the six official plugins, with one reference per plugin: SunSwap,
+  SunPump, GasFree, x402, B.AI, and ERC-8004.
+- Install the six plugins by default in the wallet-cli installer and verify the state, package, and
+  registry of each. Use `--no-plugins` or `--skill-only` to opt out.
+
+### Improvements
+
+- Pin the wallet-cli Skill, installer, and current documentation to `@tron-walletcli/wallet-cli@5.0.0`.
+- Keep real runs within the limits the user confirmed: SunSwap and SunPump minimum amounts, x402
+  payment limits, and GasFree relay fee caps for x402 and B.AI recharge.
+- Synchronize all Skill and package release versions to `3.2.0`.
+
+### Security
+
+- Update Axios to `1.21.1` in the SunPerp, TronScan, and USDD skills.
+- Pass pull request branch names to the CI workflows as data instead of expanding them in shell
+  scripts.
+
 ## [3.1.0] - 2026-11-18
 
 ### Breaking Changes
