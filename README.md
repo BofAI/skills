@@ -60,7 +60,7 @@ See [BRANCHING.md](./BRANCHING.md) for the development, release, and hotfix work
 ### Wallet and Credentials
 
 Use the [wallet-cli Skill](./wallet-cli/README.md) for official wallet setup and operations through
-`@tron-walletcli/wallet-cli@4.14.0`. Configure accounts locally; do not send private keys,
+`@tron-walletcli/wallet-cli@5.0.0`. Configure accounts locally; do not send private keys,
 mnemonics, or passwords through chat.
 
 Other Skills retain their actual execution and credential requirements:
@@ -80,7 +80,7 @@ implicitly shared with other tools. There is no collection-wide wallet prerequis
 
 ### Wallet & TRON
 
-- [**wallet-cli**](./wallet-cli) - Safe, machine-readable TRON wallet operations through `@tron-walletcli/wallet-cli@4.14.0`, including accounts, transfers, staking, governance, contracts, signing, and chain queries. See [README](./wallet-cli/README.md).
+- [**wallet-cli**](./wallet-cli) - Safe, machine-readable TRON wallet operations through `@tron-walletcli/wallet-cli@5.0.0`, including accounts, transfers, staking, governance, contracts, signing, and chain queries; plugins add SunSwap, SunPump, GasFree, x402, B.AI, and ERC-8004. See [README](./wallet-cli/README.md).
 
 ### DeFi & DEX
 
