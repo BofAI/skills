@@ -65,8 +65,8 @@ Take the commands, positionals, and flags from `wallet-cli sunswap --json-schema
   `--slippage` no longer lowers an explicit `--min0` / `--min1`.
 - `--min0 0` or `--min1 0` accepts any amount on that side, and the dry run warns. Use it only
   when the user asks for it, and surface the warning in the preview.
-- A `--min0` / `--min1` above the estimate fails with `slippage_exceeded` before any approval or
-  signature.
+- On V3 and V4, a `--min0` / `--min1` above the estimate fails with `slippage_exceeded` before any
+  approval or signature. V2 has no such check, so a minimum the pool no longer meets fails later.
 - V4 `add-liquidity`: `--min0` / `--min1` are refused. The bound is a ceiling: `--slippage` raises
   what the deposit may cost, and without it the ceiling is exactly the computed amounts. On a
   native pair the account must hold the ceiling.
@@ -187,6 +187,12 @@ commands fall under testnet authorization.
 - On the real `swap`, pass the dry run's `amountOutMinimum` as `--min-out` and leave out
   `--slippage`, which would compute a new floor from a new quote. A lower floor needs a new
   confirmation.
+- On the real `remove-liquidity` (V2, V3, and V4) and `add-liquidity` (V2 and V3), pass the dry
+  run's floors as `--min0` and `--min1` and leave out `--slippage`: the command reads the pool
+  again, and a floor you do not pass is computed anew and can be lower. Convert each side's
+  `amountMinimum` from base units to a whole-token decimal string with that side's `decimals`,
+  without rounding. Leave out a side whose `amountMinimum` is `"0"`. If the real run cannot meet a
+  floor, run a new dry run, preview, and obtain a new confirmation before lowering it.
 - Present the bound the dry run reports. On V4, `--slippage` raises a ceiling on a deposit and
   lowers a floor on a withdrawal.
 

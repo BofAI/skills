@@ -105,6 +105,10 @@ The other payment codes (`permit2_allowance_required`, `fee_cap_exceeded`, `paye
   (`payTo`), the token and its contract (`payment.selected.asset`), the amount, the scheme, and
   who gets the credits (`rechargeTarget`). The fee is not known before payment (`estimatedFee` is
   `null`); say so.
+- With `--scheme exact_gasfree`, also show the maximum relay fee, separately from the amount, and
+  obtain approval for both. Pass the approved maximum as `--max-gasfree-fee` or
+  `--max-gasfree-fee-raw` on the real run; without one, any fee is authorized. Without an approved
+  maximum, stop before the recharge.
 - When the dry run reports `bindingRequired: true`, say before confirmation that the real run
   first signs B.AI's binding message and binds the paying address to the B.AI account, before it
   checks the recipient or pays, and that the binding stays even if the recharge then fails.
