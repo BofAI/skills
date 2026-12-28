@@ -1,6 +1,6 @@
 {
   "name": "@bankofai/usdd-skill",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "USDD vault (CDP) positions and PSM swaps via JUST Protocol on TRON",
   "license": "MIT",
   "private": true,
@@ -9,5 +9,10 @@
   },
   "dependencies": {
     "tronweb": "6.5.1"
+  },
+  "overrides": {
+    "tronweb": {
+      "axios": "1.21.1"
+    }
   }
 }
