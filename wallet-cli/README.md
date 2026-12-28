@@ -20,7 +20,7 @@ The plugin references were verified against version `1.0.0` of each plugin. A pl
 
 ## Installation
 
-Choose either method below. Both install Skill version `3.1.0` and use
+Choose either method below. Both install Skill version `3.2.0` and use
 `@tron-walletcli/wallet-cli@5.0.0`.
 
 ### Method 1: Install the CLI, the plugins, then the Skill
